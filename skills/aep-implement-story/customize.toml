@@ -1,25 +1,15 @@
 # AEP Implement Story — Customization Surface
 # Override via: _bmad/custom/aep-implement-story.toml (team) or .user.toml (personal)
+# Docs and second-opinion enabled/disabled state are configured in aep.config.json at project root.
 
 [workflow]
 # Maximum fix loop iterations per step (Steps 3, 5, 5c, 6b, 9)
 max_fix_loops = 3
 
-# Second-opinion review configuration
-# Provider: "deepseek", "none" (skip second opinion entirely)
-# Second-opinion review configuration
-# Uses direct curl to DeepSeek API (not claude --bare, which fails in subprocess context)
-second_opinion_provider = "deepseek"
+# Second-opinion model (only used when second_opinion is enabled in aep.config.json)
 second_opinion_model = "deepseek-v4-pro"
-second_opinion_required = true
-second_opinion_api_key_source = "deepseek-api-key"
 
-# Documentation step
-# Set to "skip" to skip docs generation entirely, "auto" to run normally
-docs_mode = "auto"
-# Path within docs site for internal epic pages (blank = skip docs-site pages)
-docs_site_content_path = ""
-# Command to regenerate story pages (blank = skip)
+# Command to regenerate docs pages after the tech writer writes .mdx files (blank = skip)
 docs_generate_command = ""
 
 # Steps run before the pipeline starts (after config load)

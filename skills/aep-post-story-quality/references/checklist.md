@@ -1,6 +1,6 @@
 # Post-Story Quality Gate (Autonomous) — Validation Checklist
 
-Use this checklist to validate that the autonomous quality gate executed correctly for a story. Project-specific toolchain, test commands, and conventions are sourced from CLAUDE.md and customize.toml.
+Use this checklist to validate that the autonomous quality gate executed correctly for a story. Project-specific toolchain, test commands, and conventions are sourced from CLAUDE.md and aep.config.json.
 
 ## Pre-Gate (Step 0)
 - [ ] Story ID and name correctly identified
@@ -82,7 +82,7 @@ Use this checklist to validate that the autonomous quality gate executed correct
 - [ ] Quality report Step 4 updated with both 4a and 4b results
 
 ## Step 5: Documentation
-- [ ] docs_mode checked from customize.toml — step skipped if set to "skip"
+- [ ] docs_mode checked — step skipped if no docs_site configured in aep.config.json
 - [ ] Subagent spawned with technical writer instructions targeting `{{docs_site_content_path}}`
 - [ ] If docs_site_content_path is configured: subagent verifies navigation config entries and updates index pages with stubs for new components/hooks/utilities/routes
 - [ ] Runs BEFORE CI step (so doc changes are included in commit)

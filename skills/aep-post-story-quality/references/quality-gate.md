@@ -54,17 +54,17 @@ Sub-agent prompts inject this context block rather than hardcoding project detai
   1. Install the BMad framework: https://github.com/bmad-artifacts/bmad-agent
      Ensure Core, BMM, and TEA modules are installed.
   2. Create a CLAUDE.md at project root with your project rules and toolchain.
-  3. Run /aep-setup to configure AEP.
+  3. Edit aep.config.json at project root to configure AEP.
   ```
   </action>
 </check>
 
-<action>**Check docs-site prerequisites** (only when `docs_mode` from customize.toml is not `"skip"` AND `docs_site_content_path` is configured and non-empty).
+<action>**Check docs-site prerequisites** (only when `docs_site` is configured in `aep.config.json` — i.e. `docs_mode` is `"auto"` and `docs_site_content_path` is non-empty).
 
-1. Verify `{project-root}/{{docs_site_content_path}}/` exists on disk. If missing -> **HALT:** "Docs site content path '{{docs_site_content_path}}' does not exist. Either create the directory, update `docs_site_content_path` in customize.toml, or set `docs_mode = \"skip\"` to disable documentation."
-2. Check for Nextra installation: look for `nextra` in the nearest `package.json` to `{{docs_site_content_path}}` (e.g. `apps/docs-site/package.json`). If not found -> **HALT:** "AEP's documentation step requires Nextra (https://nextra.site). No `nextra` dependency found near '{{docs_site_content_path}}'. Either install Nextra or set `docs_mode = \"skip\"` in customize.toml."
+1. Verify `{project-root}/{{docs_site_content_path}}/` exists on disk. If missing -> **HALT:** "Docs site path '{{docs_site_content_path}}' does not exist. Either create the directory, update `docs_site` in `aep.config.json`, or clear it to disable documentation."
+2. Check for Nextra installation: look for `nextra` in the nearest `package.json` to `{{docs_site_content_path}}` (e.g. `apps/docs-site/package.json`). If not found -> **HALT:** "AEP's documentation step requires Nextra (https://nextra.site). No `nextra` dependency found near '{{docs_site_content_path}}'. Either install Nextra or clear `docs_site` in `aep.config.json` to disable documentation."
 
-If `docs_site_content_path` is blank or `docs_mode` is `"skip"`, skip this check entirely.
+If `docs_site_content_path` is blank (docs disabled), skip this check entirely.
 </action>
 
 ---
@@ -835,8 +835,8 @@ notes: [1-3 sentence summary]
 
 **Goal:** Ensure all code and features from this story are properly documented. Runs BEFORE CI so doc changes are included in the commit.
 
-<check if="docs_mode from customize.toml is 'skip'">
-  <action>Log: "Step 5 skipped — docs_mode is set to 'skip' in customize.toml."</action>
+<check if="docs_mode is 'skip' (no docs_site configured in aep.config.json)">
+  <action>Log: "Step 5 skipped — no docs_site configured in aep.config.json."</action>
   <template-output>Update Step 5 in the quality report with SKIPPED status.</template-output>
   <goto step="Step 6"/>
 </check>
@@ -939,7 +939,7 @@ notes: [1-3 sentence summary of documentation changes]
 
 **Docs Generation** (runs in orchestrator — not a subagent):
 
-<check if="docs_generate_command is configured in customize.toml">
+<check if="docs_generate_command is configured (from customize.toml)">
   <action>Run `{{docs_generate_command}}` to regenerate pages from story spec files. This ensures the newly created/updated story appears in the docs site.</action>
   <action>Verify the story's page was generated. If the generator does not yet support this epic, log a WARNING (do not FAIL).</action>
 </check>

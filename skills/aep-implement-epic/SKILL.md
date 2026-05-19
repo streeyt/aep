@@ -11,9 +11,19 @@ Orchestrates end-to-end implementation of one or more epics by sequentially runn
 
 ## On Activation
 
-1. Load config from `{project-root}/_bmad/config.yaml` (`aep` section) and `config.user.yaml`. If missing, fall back to the `bmm` section. If still missing, inform the user that `/aep-setup` can configure the module. Use sensible defaults for anything not configured:
-   - `planning_artifacts`: `{project-root}/_bmad-output/planning-artifacts`
-   - `implementation_artifacts`: `{project-root}/_bmad-output/implementation-artifacts`
+1. Load config from `{project-root}/aep.config.json`. If the file does not exist, use defaults for all values. If it exists but is missing keys, use defaults for the missing keys only. All paths are relative to project root.
+
+   Defaults:
+   - `planning_artifacts`: `_bmad-output/planning-artifacts`
+   - `implementation_artifacts`: `_bmad-output/implementation-artifacts`
+   - `second_opinion_api_key`: `""` (blank = second opinion disabled)
+   - `docs_site`: `""` (blank = docs step skipped)
+
+   Map to internal variables:
+   - `second_opinion_api_key` is non-empty → `second_opinion_provider = "deepseek"`, `second_opinion_available = true`, `second_opinion_api_key = <value>`
+   - `second_opinion_api_key` is empty → `second_opinion_provider = "none"`, `second_opinion_available = false`
+   - `docs_site` is non-empty → `docs_mode = "auto"`, `docs_site_content_path = <value>`
+   - `docs_site` is empty → `docs_mode = "skip"`
 
 2. Resolve derived paths:
    - `sprint_status_file`: `{implementation_artifacts}/sprint-status.yaml`

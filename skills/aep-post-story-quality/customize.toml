@@ -1,13 +1,12 @@
 # AEP Post-Story Quality Gate — Customization Surface
 # Override via: _bmad/custom/aep-post-story-quality.toml (team) or .user.toml (personal)
+# Docs enabled/disabled state is configured in aep.config.json at project root.
 
 [workflow]
 # Maximum loop-back iterations per step
 max_loopbacks_per_step = 2
 
-# Documentation step
-docs_mode = "auto"
-docs_site_content_path = ""
+# Command to regenerate docs pages after the tech writer writes .mdx files (blank = skip)
 docs_generate_command = ""
 
 # Steps run before the quality gate starts
