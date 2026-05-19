@@ -170,6 +170,52 @@ Estimated time: 20–60 minutes per story.
 
 <action>Initialize: `completed_this_run = []`, `current_epic_idx = 0`.</action>
 
+<action>**Initialize the run-level debug log.** This captures full diagnostics for any 401 / auth / subprocess failure so root-cause is in the file, not in guesswork.
+
+```bash
+AEP_RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
+AEP_LOG_DIR="{project-root}/_bmad-output/aep-debug-logs"
+mkdir -p "$AEP_LOG_DIR"
+AEP_LOG="$AEP_LOG_DIR/run-$AEP_RUN_ID.log"
+export AEP_LOG AEP_LOG_DIR AEP_RUN_ID
+
+# Helper: snapshot orchestrator + keychain + concurrent-claude state
+aep_snapshot() {
+  local tag="$1"
+  {
+    echo
+    echo "===== [$(date -u +%FT%TZ)] $tag ====="
+    echo "orchestrator_pid=$$  ppid=$PPID"
+    echo "-- keychain tokens (last 6 chars only) --"
+    security find-generic-password -s 'Claude Code-credentials' -a "$USER" -w 2>/dev/null \
+      | python3 -c '
+import json, sys, time
+try:
+    d = json.load(sys.stdin)["claudeAiOauth"]
+    at = d.get("accessToken","")
+    rt = d.get("refreshToken","")
+    exp = d.get("expiresAt", 0)
+    now = int(time.time()*1000)
+    print(f"  accessToken  suffix=...{at[-6:]} len={len(at)}")
+    print(f"  refreshToken suffix=...{rt[-6:]} len={len(rt)}")
+    print(f"  expiresAt={exp}  now={now}  expired={now>exp}  ttl_s={(exp-now)//1000}")
+except Exception as e:
+    print(f"  keychain read failed: {e}")
+'
+    echo "-- other running claude processes --"
+    ps -ax -o pid,etime,command | grep -E "[c]laude " | awk '{print "  pid="$1" etime="$2}'
+    echo "-- ANTHROPIC_* env exported --"
+    env | grep -E "^ANTHROPIC_" | sed -E 's/=(.{4}).+/=\1***/'
+  } >> "$AEP_LOG" 2>&1
+}
+
+aep_snapshot "RUN_START"
+echo "Aep debug log: $AEP_LOG"
+```
+
+The log path is printed once at the start. Reference it in every halt message so the user can attach it when reporting failures.
+</action>
+
 <for-each epic in non-done epic queue>
   <for-each story in pending stories for this epic>
 
@@ -179,7 +225,14 @@ Estimated time: 20–60 minutes per story.
 
   <action>Invoke via Bash with `run_in_background: true`:
   ```
-  claude -p --dangerously-skip-permissions "/aep-implement-story {{story_id}}
+  aep_snapshot "BEFORE_SPAWN story={{story_id}}"
+  SUBPROC_DEBUG_LOG="$AEP_LOG_DIR/run-$AEP_RUN_ID-story-{{story_id}}.debug.log"
+  echo "  subprocess debug log: $SUBPROC_DEBUG_LOG" >> "$AEP_LOG"
+
+  ANTHROPIC_AUTH_TOKEN="$(security find-generic-password -s 'Claude Code-credentials' -a "$USER" -w 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["claudeAiOauth"]["accessToken"])')" \
+    claude -p --dangerously-skip-permissions \
+      --debug api --debug-file "$SUBPROC_DEBUG_LOG" \
+      "/aep-implement-story {{story_id}}
 
 {{project_context}}
 
@@ -187,12 +240,29 @@ CONTEXT FROM EPIC ORCHESTRATOR:
 - Sprint status file: {{sprint_status_file}}
 - Story location: {{story_location}}
 - Quality report location: {{quality_report_location}}
-- Epics source: {{epics_source}}"
+- Epics source: {{epics_source}}" 2>&1 | tee -a "$AEP_LOG"
+
+  SPAWN_EXIT=${PIPESTATUS[0]}
+  aep_snapshot "AFTER_SPAWN story={{story_id}} exit=$SPAWN_EXIT"
+
+  # If the subprocess died on auth, extract the failing key suffix + nearby debug lines so the
+  # root cause is in the log without needing to reproduce.
+  if grep -qE "API Error: 401|Authentication Fails|authentication_failed" "$SUBPROC_DEBUG_LOG" "$AEP_LOG" 2>/dev/null; then
+    {
+      echo
+      echo "===== AUTH FAILURE DETECTED — extracting 30 lines around first 401 ====="
+      grep -nE "API Error: 401|Authentication Fails|authentication_failed|refresh_token|rotated|****[A-Za-z0-9]{4}" \
+        "$SUBPROC_DEBUG_LOG" "$AEP_LOG" 2>/dev/null | head -50
+      echo "===== END AUTH FAILURE EXTRACT ====="
+    } >> "$AEP_LOG"
+  fi
   ```
 
   **Why `run_in_background`:** A full story pipeline takes 20–60 min. Foreground Bash times out at 10 min.
 
   **Why `--dangerously-skip-permissions`:** `claude -p` is non-interactive — no human to approve prompts. The subprocess does NOT inherit parent approvals. Without this flag it halts at the first file write.
+
+  **Why the `ANTHROPIC_AUTH_TOKEN=...` prefix:** Prevents the OAuth-refresh race that caused 401 failures ~20 min into long aep runs. Without it, the subprocess reads its own credential from keychain, can independently refresh, and rotates the refresh token — invalidating the orchestrator's in-memory copy. With it, the subprocess uses the parent's access token verbatim and never touches the keychain. Verified empirically 2026-05-17: RT in keychain unchanged across subprocess invocation.
   </action>
 
   ### Step 3b: Wait for Completion
@@ -253,6 +323,11 @@ CONTEXT FROM EPIC ORCHESTRATOR:
     - sprint-status: `{{post_status}}` (expected `done`)
     - quality report: `{{report_status}}` (expected `PASSED` or `PASSED_WITH_CONCERNS`)
     - CI: `{{ci_signal}}` (expected `PASSED`)
+
+    Diagnostics:
+    - Run log: `$AEP_LOG`
+    - Subprocess debug log: `$SUBPROC_DEBUG_LOG`
+    - Look for `AUTH FAILURE DETECTED` block in the run log if this is a 401.
 
     Progress:
     - Completed this run: {{completed_this_run.length}} — {{ids}}

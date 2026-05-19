@@ -9,9 +9,9 @@ description: Sets up Autonomous Epic Pipeline module in a project. Use when the 
 
 Installs and configures a BMad module into a project. Module identity (name, code, version) comes from `./assets/module.yaml`. Collects user preferences and writes them to three files:
 
-- **`{project-root}/_bmad/config.toml`** — shared project config: `[core]` section for project-wide settings (e.g. `output_folder`, `document_output_language`) plus a `[modules.<code>]` section per module with metadata and module-specific values. User-only keys (`user_name`, `communication_language`) are **never** written here.
-- **`{project-root}/_bmad/config.user.toml`** — personal settings intended to be gitignored: `user_name`, `communication_language`, and any module variable marked `user_setting: true` in `./assets/module.yaml`. These values live exclusively here.
-- **`{project-root}/_bmad/_config/bmad-help.csv`** — registers module capabilities for the help system.
+- **`{project-root}/_bmad/config.yaml`** — shared project config: core settings at root (e.g. `output_folder`, `document_output_language`) plus a section per module with metadata and module-specific values. User-only keys (`user_name`, `communication_language`) are **never** written here.
+- **`{project-root}/_bmad/config.user.yaml`** — personal settings intended to be gitignored: `user_name`, `communication_language`, and any module variable marked `user_setting: true` in `./assets/module.yaml`. These values live exclusively here.
+- **`{project-root}/_bmad/module-help.csv`** — registers module capabilities for the help system.
 
 Both config scripts use an anti-zombie pattern — existing entries for this module are removed before writing fresh ones, so stale values never persist.
 
@@ -20,19 +20,19 @@ Both config scripts use an anti-zombie pattern — existing entries for this mod
 ## On Activation
 
 1. Read `./assets/module.yaml` for module metadata and variable definitions (the `code` field is the module identifier)
-2. Check if `{project-root}/_bmad/config.toml` exists — if it contains a `[modules.<code>]` section for this module, inform the user this is an update
-3. Check for legacy per-module configuration at `{project-root}/_bmad/aep/config.yaml` and `{project-root}/_bmad/core/config.yaml` (older bmad format). If either file exists:
-   - If `{project-root}/_bmad/config.toml` does **not** yet have a `[modules.aep]` section: this is a **fresh install**. Inform the user that legacy installer config was detected and values will be consolidated into the new TOML format.
-   - If `{project-root}/_bmad/config.toml` **already** has a `[modules.aep]` section: this is a **legacy migration**. Inform the user that legacy per-module config was found alongside existing config, and legacy values will be used as fallback defaults.
-   - In both cases, legacy per-module config files and directories will be cleaned up after setup.
+2. Check if `{project-root}/_bmad/config.yaml` exists — if a section matching the module's code is already present, inform the user this is an update
+3. Check for per-module configuration at `{project-root}/_bmad/aep/config.yaml` and `{project-root}/_bmad/core/config.yaml`. If either file exists:
+   - If `{project-root}/_bmad/config.yaml` does **not** yet have a section for this module: this is a **fresh install**. Inform the user that installer config was detected and values will be consolidated into the new format.
+   - If `{project-root}/_bmad/config.yaml` **already** has a section for this module: this is a **legacy migration**. Inform the user that legacy per-module config was found alongside existing config, and legacy values will be used as fallback defaults.
+   - In both cases, per-module config files and directories will be cleaned up after setup.
 
-If the user provides arguments (e.g. `accept all defaults`, `--headless`, or inline values like `second opinion none, docs skip`), map any provided values to config keys, use defaults for the rest, and skip interactive prompting. Still display the full confirmation summary at the end.
+If the user provides arguments (e.g. `accept all defaults`, `--headless`, or inline values like `user name is BMad, I speak Swahili`), map any provided values to config keys, use defaults for the rest, and skip interactive prompting. Still display the full confirmation summary at the end.
 
 ## Check Prerequisites
 
 Before collecting configuration, verify that required modules and tools are available. These checks are warnings, not blockers — the user may plan to install missing dependencies later.
 
-**Required BMad modules** — check `{project-root}/_bmad/config.toml` for `[modules.<code>]` sections matching each module code:
+**Required BMad modules** — check `{project-root}/_bmad/config.yaml` for sections matching each module code:
 
 | Module | Code | Reason |
 |--------|------|--------|
@@ -46,7 +46,7 @@ For each missing module, warn: "Module `{code}` not found in config. AEP depends
 
 **Required project files** — check for `{project-root}/CLAUDE.md`. If not found, warn: "No CLAUDE.md found at project root. AEP reads project rules from this file at runtime. Create one with your project's toolchain, conventions, and coding standards."
 
-**BMM config fallback** — if the `bmm` module section exists in `{project-root}/_bmad/config.toml` (as `[modules.bmm]`), read its `planning_artifacts` and `implementation_artifacts` values. Use these as defaults for the AEP config questions instead of the module.yaml defaults. Inform the user: "BMM module detected — using its artifact paths as defaults."
+**BMM config fallback** — if the `bmm` section exists in `{project-root}/_bmad/config.yaml`, read its `planning_artifacts` and `implementation_artifacts` values. Use these as defaults for the AEP config questions instead of the module.yaml defaults. Inform the user: "BMM module detected — using its artifact paths as defaults."
 
 **Second-opinion API key** — if `second_opinion_provider` is not `"none"` (check existing config or the default `"deepseek"`), look for the key named `deepseek-api-key` (or the value of `second_opinion_api_key_source` if customized) in `{project-root}/.env.keys`. If not found, warn: "No Deepseek API key found in `.env.keys`. Second-opinion reviews are enabled by default and require this key — the pipeline will halt at Step 5b without it. You can add `deepseek-api-key=<your-key>` to `.env.keys` now, or choose 'none' for the second-opinion question below to disable this feature."
 
@@ -54,98 +54,21 @@ For each missing module, warn: "Module `{code}` not found in config. AEP depends
 
 ## Collect Configuration
 
-Use the `AskUserQuestion` tool to present configuration choices as structured, interactive screens. The flow consists of up to 2 screens depending on user choices.
-
-If the user provides arguments (e.g. `accept all defaults`, `--headless`, or inline values), skip interactive prompting — map provided values to config keys, use defaults for the rest.
+Ask the user for values. Show defaults in brackets. Present all values together so the user can respond once with only the values they want to change (e.g. "change language to Swahili, rest are fine"). Never tell the user to "press enter" or "leave blank" — in a chat interface they must type something to respond.
 
 **Default priority** (highest wins): existing new config values > legacy config values > `./assets/module.yaml` defaults. When legacy configs exist, read them and use matching values as defaults instead of `module.yaml` defaults. Only keys that match the current schema are carried forward — changed or removed keys are ignored.
 
-**Core config** — `user_name`, `communication_language`, `document_output_language`, and `output_folder` are set by BMad Core during its install. Do not ask the user for these values. If core keys are missing from config (e.g. BMad Core was not yet installed), write defaults silently: `user_name = "BMad"`, `communication_language = "English"`, `document_output_language = "English"`, `output_folder = "{project-root}/_bmad-output"`.
+**Core config** (only if no core keys exist yet): `user_name` (default: BMad), `communication_language` and `document_output_language` (default: English — ask as a single language question, both keys get the same answer), `output_folder` (default: `{project-root}/_bmad-output`). Of these, `user_name` and `communication_language` are written exclusively to `config.user.yaml`. The rest go to `config.yaml` at root and are shared across all modules.
 
-### Screen 1 — Artifact paths and feature toggles
-
-Present these three questions in a **single** `AskUserQuestion` call:
-
-**Question 1 — Artifact paths** (header: `Artifacts`)
-> "Use standard BMad artifact paths for planning and implementation documents?"
-
-| Option | Description |
-|--------|-------------|
-| Standard BMad paths (Recommended) | `_bmad-output/planning-artifacts` and `_bmad-output/implementation-artifacts` — or BMM values if detected |
-| Customize paths | You'll be asked for specific directory paths next |
-
-If BMM config was detected in Prerequisites, show the BMM-resolved paths in the recommended option's description instead of the module.yaml defaults.
-
-**Question 2 — Second opinion** (header: `2nd opinion`)
-> "Enable second-opinion code reviews via an external LLM?"
-
-| Option | Description |
-|--------|-------------|
-| DeepSeek (Recommended) | Uses DeepSeek V4 Pro for independent code review at Step 5b |
-| None | Skip the second-opinion phase entirely |
-
-**Question 3 — Documentation** (header: `Docs mode`)
-> "Enable automatic documentation generation after each story?"
-
-| Option | Description |
-|--------|-------------|
-| Auto (Recommended) | Generate documentation after each story implementation |
-| Skip | Disable the documentation step entirely |
-
-#### Screen 1 follow-ups
-
-- **If "Customize paths"** was selected: ask for `planning_artifacts` and `implementation_artifacts` values in a conversational follow-up, showing the resolved defaults in brackets.
-- **If "None"** was selected for second opinion: set `second_opinion_provider = "none"`.
-
-### Screen 2 — Docs site configuration (conditional)
-
-**Skip this screen entirely** if `docs_mode` was set to `"skip"` — set both `docs_site_content_path` and `docs_generate_command` to `""`.
-
-Otherwise, present two questions in a **single** `AskUserQuestion` call:
-
-**Question 1 — Docs site path** (header: `Docs path`)
-> "Generate Nextra docs-site pages? Specify your content directory path."
-
-| Option | Description |
-|--------|-------------|
-| No site integration | Only create standalone docs — no Nextra page generation |
-| docs/content | Common Nextra content directory location |
-
-The user can type a custom path via the auto-included "Other" option.
-
-**Question 2 — Docs build command** (header: `Docs cmd`)
-> "Run a command to regenerate docs pages after writing?"
-
-| Option | Description |
-|--------|-------------|
-| No command | Pages are written directly — no build step needed |
-| npm run docs:build | Common docs build command |
-
-The user can type a custom command via "Other".
-
-### Mapping answers to config keys
-
-| Answer | Config key | Value |
-|--------|-----------|-------|
-| Standard BMad paths | `planning_artifacts` | resolved default |
-| Standard BMad paths | `implementation_artifacts` | resolved default |
-| Customize paths | both keys | user-provided values from follow-up |
-| DeepSeek | `second_opinion_provider` | `"deepseek"` |
-| None | `second_opinion_provider` | `"none"` |
-| Auto | `docs_mode` | `"auto"` |
-| Skip | `docs_mode` | `"skip"` |
-| No site integration | `docs_site_content_path` | `""` |
-| docs/content (or Other) | `docs_site_content_path` | selected or typed value |
-| No command | `docs_generate_command` | `""` |
-| npm run docs:build (or Other) | `docs_generate_command` | selected or typed value |
+**Module config**: Read each variable in `./assets/module.yaml` that has a `prompt` field. Ask using that prompt with its default value (or legacy value if available).
 
 ## Write Files
 
 Write a temp JSON file with the collected answers structured as `{"core": {...}, "module": {...}}` (omit `core` if it already exists). Then run both scripts — they can run in parallel since they write to different files:
 
 ```bash
-python3 ./scripts/merge-config.py --config-path "{project-root}/_bmad/config.toml" --user-config-path "{project-root}/_bmad/config.user.toml" --module-yaml ./assets/module.yaml --answers {temp-file} --legacy-dir "{project-root}/_bmad"
-python3 ./scripts/merge-help-csv.py --target "{project-root}/_bmad/_config/bmad-help.csv" --source ./assets/module-help.csv --legacy-dir "{project-root}/_bmad" --module-code aep
+python3 ./scripts/merge-config.py --config-path "{project-root}/_bmad/config.yaml" --user-config-path "{project-root}/_bmad/config.user.yaml" --module-yaml ./assets/module.yaml --answers {temp-file} --legacy-dir "{project-root}/_bmad"
+python3 ./scripts/merge-help-csv.py --target "{project-root}/_bmad/module-help.csv" --source ./assets/module-help.csv --legacy-dir "{project-root}/_bmad" --module-code aep
 ```
 
 Both scripts output JSON to stdout with results. If either exits non-zero, surface the error and stop. The scripts automatically read legacy config values as fallback defaults, then delete the legacy files after a successful merge. Check `legacy_configs_deleted` and `legacy_csvs_deleted` in the output to confirm cleanup.
@@ -171,9 +94,7 @@ If all values match defaults, skip creating the override file.
 
 ## Create Output Directories
 
-After writing config, create any output directories that were configured. For filesystem operations only (such as creating directories), resolve the `{project-root}` token to the actual project root for each path-type value from `config.toml` — this includes `output_folder` and any module variable whose value starts with `{project-root}/`. The paths stored in the config files must continue to use the literal `{project-root}` token; only the directories on disk should use the resolved paths.
-
-For each directory, check whether it already exists before creating it. Track two lists: **created** (directories that did not exist and were created via `mkdir -p`) and **already existed** (directories that were already present). Both lists are used in the confirmation step.
+After writing config, create any output directories that were configured. For filesystem operations only (such as creating directories), resolve the `{project-root}` token to the actual project root and create each path-type value from `config.yaml` that does not yet exist — this includes `output_folder` and any module variable whose value starts with `{project-root}/`. The paths stored in the config files must continue to use the literal `{project-root}` token; only the directories on disk should use the resolved paths. Use `mkdir -p` or equivalent to create the full path.
 
 ## Cleanup Legacy Directories
 
@@ -189,7 +110,7 @@ Check `directories_removed` and `files_removed_count` in the JSON output for the
 
 ## Confirm
 
-Use the script JSON output to display what was written — config values set (written to `config.toml` under `[modules.aep]` for module values, `[core]` for core settings), user settings written to `config.user.toml` (`user_keys` in result), help entries added, fresh install vs update. If legacy files were deleted, mention the migration. If legacy directories were removed, report the count and list (e.g. "Cleaned up 106 installer package files from bmb/, core/, \_config/ — skills are installed at .claude/skills/"). For directories: only list directories that were newly created under "Directories created". If all directories already existed, say "Output directories already in place — no new directories created." Do not list pre-existing directories as created. Then display the `module_greeting` from `./assets/module.yaml` to the user.
+Use the script JSON output to display what was written — config values set (written to `config.yaml` at root for core, module section for module values), user settings written to `config.user.yaml` (`user_keys` in result), help entries added, fresh install vs update. If legacy files were deleted, mention the migration. If legacy directories were removed, report the count and list (e.g. "Cleaned up 106 installer package files from bmb/, core/, \_config/ — skills are installed at .claude/skills/"). Then display the `module_greeting` from `./assets/module.yaml` to the user.
 
 ## Outcome
 
