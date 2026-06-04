@@ -18,13 +18,10 @@
 
 | File | Required by |
 |------|------------|
-| `{project-root}/.claude/skills/bmad-create-story/SKILL.md` | Story pipeline Step 1 |
-| `{project-root}/.claude/skills/bmad-dev-story/SKILL.md` | Story pipeline Step 2 |
-| `{project-root}/_bmad/core/tasks/review-adversarial-general.xml` | Story pipeline Step 4a |
-| `{project-root}/_bmad/core/tasks/review-edge-case-hunter.xml` | Story pipeline Step 4b |
-| `{project-root}/.claude/skills/bmad-testarch-test-review/SKILL.md` | Story pipeline Step 4c |
-| `{project-root}/.claude/skills/bmad-agent-tech-writer/SKILL.md` | Story pipeline Step 7 |
-| `{project-root}/CLAUDE.md` | All steps (project context) |
+| `{project-root}/.claude/skills/bmad-create-story/SKILL.md` | Story pipeline Phase 1 (create story) |
+| `{project-root}/.claude/skills/bmad-dev-story/SKILL.md` | Story pipeline Phase 2 (implementation) |
+| `{project-root}/.claude/skills/aep-post-story-quality/SKILL.md` | Story pipeline Phase 3 (quality gate, replaces v5 Steps 4a/4b/4c/7) |
+| `{project-root}/CLAUDE.md` | All phases (project context) |
 | `{{sprint_status_file}}` | Epic/story discovery |
 </action>
 
@@ -41,17 +38,17 @@
   1. Install the BMad framework: https://github.com/bmad-artifacts/bmad-agent
      Ensure Core, BMM, and TEA modules are installed.
   2. Create a CLAUDE.md at project root with your project rules and toolchain.
-  3. Edit aep.config.json at project root to configure AEP.
+  3. Run /aep-setup to configure AEP.
   ```
   </action>
 </check>
 
-<action>**Check docs-site prerequisites** (only when `docs_site` is configured in `aep.config.json` — i.e. `docs_mode` is `"auto"` and `docs_site_content_path` is non-empty).
+<action>**Check docs-site prerequisites** (only when `docs_mode` from customize.toml is not `"skip"` AND `docs_site_content_path` is configured and non-empty).
 
-1. Verify `{project-root}/{{docs_site_content_path}}/` exists on disk. If missing -> **HALT:** "Docs site path '{{docs_site_content_path}}' does not exist. Either create the directory, update `docs_site` in `aep.config.json`, or clear it to disable documentation."
-2. Check for Nextra installation: look for `nextra` in the nearest `package.json` to `{{docs_site_content_path}}` (e.g. `apps/docs-site/package.json`). If not found -> **HALT:** "AEP's documentation step requires Nextra (https://nextra.site). No `nextra` dependency found near '{{docs_site_content_path}}'. Either install Nextra or clear `docs_site` in `aep.config.json` to disable documentation."
+1. Verify `{project-root}/{{docs_site_content_path}}/` exists on disk. If missing -> **HALT:** "Docs site content path '{{docs_site_content_path}}' does not exist. Either create the directory, update `docs_site_content_path` in customize.toml, or set `docs_mode = \"skip\"` to disable documentation."
+2. Check for Nextra installation: look for `nextra` in the nearest `package.json` to `{{docs_site_content_path}}` (e.g. `apps/docs-site/package.json`). If not found -> **HALT:** "AEP's documentation step requires Nextra (https://nextra.site). No `nextra` dependency found near '{{docs_site_content_path}}'. Either install Nextra or set `docs_mode = \"skip\"` in customize.toml."
 
-If `docs_site_content_path` is blank (docs disabled), skip this check entirely.
+If `docs_site_content_path` is blank or `docs_mode` is `"skip"`, skip this check entirely.
 </action>
 
 ---
@@ -219,13 +216,15 @@ The log path is printed once at the start. Reference it in every halt message so
 <for-each epic in non-done epic queue>
   <for-each story in pending stories for this epic>
 
-  ### Step 3a: Invoke Inner Workflow
+  ### Step 3a: Phase 1 — Implementation
 
-  <action>Log: "**[{{global_index}}/{{total_pending}}] Starting story `{{story_id}}` (epic {{epic_id}}) — fresh session.**"</action>
+  **Goal:** Run story creation + implementation + commit + push in a subprocess. The quality gate runs separately in Phase 2 to avoid context exhaustion.
+
+  <action>Log: "**[{{global_index}}/{{total_pending}}] Starting story `{{story_id}}` (epic {{epic_id}}) — Phase 1 (implementation).**"</action>
 
   <action>Invoke via Bash with `run_in_background: true`:
   ```
-  aep_snapshot "BEFORE_SPAWN story={{story_id}}"
+  aep_snapshot "BEFORE_SPAWN story={{story_id}} (PHASE 1)"
   SUBPROC_DEBUG_LOG="$AEP_LOG_DIR/run-$AEP_RUN_ID-story-{{story_id}}.debug.log"
   echo "  subprocess debug log: $SUBPROC_DEBUG_LOG" >> "$AEP_LOG"
 
@@ -240,7 +239,9 @@ CONTEXT FROM EPIC ORCHESTRATOR:
 - Sprint status file: {{sprint_status_file}}
 - Story location: {{story_location}}
 - Quality report location: {{quality_report_location}}
-- Epics source: {{epics_source}}" 2>&1 | tee -a "$AEP_LOG"
+- Epics source: {{epics_source}}
+
+NOTE: The DeepSeek API key is in .env.keys at the project root (grep 'deepseek-api-key' .env.keys | cut -d= -f2). ANTI-PATTERN / HARD RULE: the second-opinion model MUST ALWAYS be 'deepseek-v4-pro'. NEVER 'deepseek-chat' and NEVER 'deepseek-v4-flash' ('deepseek-chat' silently routes to flash — weaker, no error). After the call, VERIFY the response's echoed 'model' field == 'deepseek-v4-pro'; if not, the review is invalid — re-run. Calls go directly to api.deepseek.com (no proxy)." 2>&1 | tee -a "$AEP_LOG"
 
   SPAWN_EXIT=${PIPESTATUS[0]}
   aep_snapshot "AFTER_SPAWN story={{story_id}} exit=$SPAWN_EXIT"
@@ -265,22 +266,88 @@ CONTEXT FROM EPIC ORCHESTRATOR:
   **Why the `ANTHROPIC_AUTH_TOKEN=...` prefix:** Prevents the OAuth-refresh race that caused 401 failures ~20 min into long aep runs. Without it, the subprocess reads its own credential from keychain, can independently refresh, and rotates the refresh token — invalidating the orchestrator's in-memory copy. With it, the subprocess uses the parent's access token verbatim and never touches the keychain. Verified empirically 2026-05-17: RT in keychain unchanged across subprocess invocation.
   </action>
 
-  ### Step 3b: Wait for Completion
+  ### Step 3b: Wait for Implementation Commit
 
-  <action>Poll until the background process exits. Give brief status updates every 5–10 min.</action>
+  <action>Monitor for the implementation commit. Poll `git log --oneline -1` every 3–5 min. Look for a new commit with the story ID in the message (e.g. `feat({{story_id}}):` or `fix({{story_id}}):`).
 
-  ### Step 3b-watchdog: Hung Process Detection
+  Once an implementation commit appears on main:
+  1. Record `{{impl_commit_sha}}` — the SHA of the implementation commit.
+  2. Wait up to 2 more minutes for the subprocess to continue (it may push additional commits like quality report or second-opinion fixes).
+  3. If no further commits appear after 2 minutes, kill the subprocess: `kill <pid>`.
+  4. Log: "**Phase 1 complete for `{{story_id}}`. Implementation commit: `{{impl_commit_sha}}`. Proceeding to Phase 2.**"
 
-  **Context:** `claude -p` subprocesses occasionally hang after completing all work. The process never exits, but all deliverables are committed and pushed.
+  If the background task exits on its own before the watchdog triggers, that's fine — check whether the implementation commit exists and proceed to Phase 2 either way.</action>
 
-  <action>If the background task notification has not arrived and **more than 10 minutes** have passed since the last git commit for this story, run the triple-signal check (Step 3c) early.
+  ### Step 3b-watchdog: Hung Process Detection (Phase 1)
 
-  If all three signals pass (status=done, report=PASSED/PASSED_WITH_CONCERNS, CI=PASSED):
-  1. Log: "**Watchdog: subprocess hung post-completion. All 3 signals pass. Killing process.**"
-  2. Kill the subprocess via `kill <pid>`.
-  3. Proceed to the COMPLETE outcome path — do NOT treat the kill as a failure.
+  **Context:** `claude -p` subprocesses frequently exhaust their context window during the quality gate phase (after implementation). The implementation is committed and pushed, but the process hangs or loops on context compaction.
 
-  If signals do NOT all pass, continue waiting — the process is still working.</action>
+  <action>If the background task notification has not arrived and **more than 10 minutes** have passed since the last git commit for this story:
+
+  1. Check if an implementation commit exists: `git log --oneline -5 | grep {{story_id}}`
+  2. If YES — kill the subprocess and proceed to Phase 2.
+  3. If NO — continue waiting (the process is still implementing).
+  </action>
+
+  ### Step 3a-phase2: Phase 2 — Quality Gate
+
+  **Goal:** Run the quality gate + second-opinion review in a fresh subprocess with a clean context window. This prevents the context exhaustion that occurs when running quality gate in the same session as implementation.
+
+  <action>Log: "**[{{global_index}}/{{total_pending}}] Story `{{story_id}}` — Phase 2 (quality gate + second-opinion).**"</action>
+
+  <action>Read the DeepSeek API key: `DS_KEY=$(grep 'deepseek-api-key' {project-root}/.env.keys | cut -d= -f2)`
+
+  If `.env.keys` is missing or the key is empty, check the customize.toml `second_opinion_api_key_source` value and try: `security find-generic-password -s '{{key_source}}' -w`
+
+  If still empty → **HALT:** "DeepSeek API key not found. Check .env.keys or keychain."
+  </action>
+
+  <action>Invoke via Bash with `run_in_background: true`:
+  ```
+  aep_snapshot "BEFORE_SPAWN story={{story_id}} (PHASE 2 — quality gate)"
+  SUBPROC_P2_DEBUG_LOG="$AEP_LOG_DIR/run-$AEP_RUN_ID-story-{{story_id}}-phase2.debug.log"
+  echo "  phase2 debug log: $SUBPROC_P2_DEBUG_LOG" >> "$AEP_LOG"
+
+  ANTHROPIC_AUTH_TOKEN="$(security find-generic-password -s 'Claude Code-credentials' -a "$USER" -w 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["claudeAiOauth"]["accessToken"])')" \
+    claude -p --dangerously-skip-permissions \
+      --debug api --debug-file "$SUBPROC_P2_DEBUG_LOG" \
+      "You are running the quality gate and second-opinion review for story {{story_id}}. The implementation is ALREADY DONE and committed (commit {{impl_commit_sha}} on main). CI will run automatically.
+
+Your tasks:
+1. Read the story spec: {{story_location}}/{{story_slug}}.md
+2. Read the implementation diff: git show {{impl_commit_sha}}
+3. Read CLAUDE.md for project rules (design tokens, no Convex imports, no raw errors in UI, architecture compliance)
+4. Run ESLint: npx eslint . --max-warnings 0
+5. Run TypeScript: npx tsc --noEmit
+6. Run the DeepSeek second-opinion review via curl to api.deepseek.com
+   API key: {{ds_key}}
+   ANTI-PATTERN / HARD RULE — Model: MUST be exactly 'deepseek-v4-pro'. NEVER 'deepseek-chat'. NEVER 'deepseek-v4-flash'. ('deepseek-chat' silently routes to flash — weaker model, no error.) After the call, VERIFY the response's echoed 'model' field equals 'deepseek-v4-pro'; if it is anything else the review is INVALID — discard and re-run. ('deepseek-v4-pro' is a reasoning model: read '.choices[0].message.content'; if empty, raise max_tokens to >=8000 and re-run.)
+   No proxy — direct call to api.deepseek.com
+7. Apply any legitimate fixes from the second-opinion (hybrid patterns with Reanimated/Animated.View are expected, NOT violations). Commit fixes with message: fix({{story_id}}): address second-opinion review findings
+8. Write the quality report to: {{quality_report_location}}/story-{{story_id}}-quality-report.md
+   Use the most recent quality report in that directory as format reference
+9. Update sprint status for {{story_id}} to 'done' in {{sprint_status_file}} (if not already)
+10. Commit and push all changes to main
+11. Check CI status for the implementation commit via: gh run list --branch main --limit 3 --json headSha,conclusion --jq '.[]'
+    Update the quality report with the CI result
+
+{{project_context}}" 2>&1 | tee -a "$AEP_LOG"
+
+  SPAWN_P2_EXIT=${PIPESTATUS[0]}
+  aep_snapshot "AFTER_SPAWN story={{story_id}} PHASE2 exit=$SPAWN_P2_EXIT"
+  ```
+
+  **Why a separate subprocess:** Implementation fills the context window with file reads and edits. By the time the quality gate runs, the subprocess is in repeated context compaction and frequently hangs or loses instructions. A fresh subprocess starts with a clean context dedicated to review. Empirically validated: phase-2 retries succeed on first attempt, while single-session runs fail >50% of the time for stories with 8+ files.
+  </action>
+
+  ### Step 3b-phase2: Wait for Quality Gate Completion
+
+  <action>Poll until the Phase 2 background process exits. Check for the quality report file every 3–5 min.
+
+  If Phase 2 hangs (no debug log activity for 10+ minutes AND quality report exists on disk):
+  1. Kill the subprocess.
+  2. Proceed to triple-signal verification — the report may already be committed.
+  </action>
 
   ### Step 3c: Triple-Signal Verification
 
@@ -376,10 +443,12 @@ Next steps:
 | Unknown epic | HALT at Step 1 — user corrects input |
 | Earlier epic not done | HALT at Step 1b — run blocking epic(s) first or manually mark done |
 | All epics done | HALT at Step 1 — nothing to do |
-| Story pipeline halts mid-way | HALT at Step 3c — signals disagree. Fix manually, re-run. |
-| `claude -p` crashes | HALT at Step 3c — no status update or report. Same recovery. |
+| Phase 1 hangs after impl commit | Watchdog kills process, Phase 2 runs in fresh context |
+| Phase 1 crashes before impl commit | HALT at Step 3c — no implementation. Fix manually, re-run. |
+| Phase 2 hangs after quality report | Watchdog kills process, triple-signal check proceeds |
+| Phase 2 crashes before quality report | HALT at Step 3c — report missing. Fix manually, re-run. |
+| DeepSeek API key not found | HALT before Phase 2 — check .env.keys or keychain |
 | CI fails for a story | HALT at Step 3c — inner workflow should fix, but if not caught, outer detects. |
 | Inner workflow skips commit/push | HALT at Step 3c — Signal 3 catches missing CI run. |
-| `claude -p` hangs post-completion | Step 3b-watchdog detects via triple-signal, kills process, continues. |
 
 **Idempotency:** Re-running with same args is always safe. Done stories are skipped.

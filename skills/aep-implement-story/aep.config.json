@@ -2,5 +2,6 @@
   "planning_artifacts": "_bmad-output/planning-artifacts",
   "implementation_artifacts": "_bmad-output/implementation-artifacts",
   "second_opinion_api_key": "",
+  "second_opinion_model": "deepseek-v4-pro",
   "docs_site": ""
 }

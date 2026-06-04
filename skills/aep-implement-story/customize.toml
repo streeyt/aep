@@ -7,6 +7,14 @@
 max_fix_loops = 3
 
 # Second-opinion model (only used when second_opinion is enabled in aep.config.json)
+# ┌─────────────────────────────────────────────────────────────────────────┐
+# │ ANTI-PATTERN — HARD RULE: The second opinion MUST ALWAYS use             │
+# │ "deepseek-v4-pro". NEVER "deepseek-chat" and NEVER "deepseek-v4-flash".  │
+# │ "deepseek-chat" SILENTLY routes to the inferior flash model — no error,  │
+# │ a weaker review. Always send model="deepseek-v4-pro" AND verify the      │
+# │ response's echoed `model` field equals "deepseek-v4-pro" before trusting │
+# │ the review. If it does not, the review is INVALID — re-run.              │
+# └─────────────────────────────────────────────────────────────────────────┘
 second_opinion_model = "deepseek-v4-pro"
 
 # Command to regenerate docs pages after the tech writer writes .mdx files (blank = skip)

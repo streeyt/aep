@@ -48,7 +48,7 @@ Use this checklist to validate that the autonomous quality gate executed correct
 - [ ] Quality report Step 2 updated
 
 ## Step 3: Complementary Review
-- [ ] Subagent spawned with CUSTOM business/functional prompt (NOT review-adversarial-general.xml)
+- [ ] Subagent spawned with CUSTOM business/functional prompt (NOT the bmad-review-adversarial-general skill)
 - [ ] Prompt includes step_1_findings AND step_1b_findings so prior ground is NOT re-covered
 - [ ] Review focuses on: business logic, functional AC verification, integration concerns, data flow edges, missing implied requirements (loading/empty states, keyboard nav, screen-reader announcements)
 - [ ] Minimum 3 findings produced

@@ -31,9 +31,8 @@ Sub-agent prompts inject this context block rather than hardcoding project detai
 
 | File | Required by |
 |------|------------|
-| `{project-root}/_bmad/core/tasks/review-adversarial-general.xml` | Step 1 (code review) |
-| `{project-root}/_bmad/core/tasks/review-edge-case-hunter.xml` | Step 1b (edge-case analysis) |
-| `{project-root}/_bmad/core/tasks/workflow.xml` | Steps 4a, 4b (workflow engine) |
+| `{project-root}/.claude/skills/bmad-review-adversarial-general/SKILL.md` | Step 1 (code review) |
+| `{project-root}/.claude/skills/bmad-review-edge-case-hunter/SKILL.md` | Step 1b (edge-case analysis) |
 | `{project-root}/.claude/skills/bmad-qa-generate-e2e-tests/SKILL.md` | Step 2 (QA automation) |
 | `{project-root}/.claude/skills/bmad-testarch-test-review/SKILL.md` | Step 4a (test review) |
 | `{project-root}/.claude/skills/bmad-testarch-trace/SKILL.md` | Step 4b (traceability) |
@@ -123,8 +122,9 @@ Store as `{{story_scope}}` (may be a comma-separated list when the story spans m
 You are running an autonomous code review as part of a quality gate.
 
 CRITICAL INSTRUCTIONS:
-1. Read the adversarial review task: {project-root}/_bmad/core/tasks/review-adversarial-general.xml
-2. Follow its instructions exactly.
+1. Read the FULL skill file at: {project-root}/.claude/skills/bmad-review-adversarial-general/SKILL.md
+2. Follow its EXECUTION steps exactly. Pass this story's changed code/diff as the `content`
+   input and the focus areas under "ALSO CONSIDER" below as the `also_consider` input.
 
 CONTEXT:
 - Story ID: {{story_id}}
@@ -269,7 +269,7 @@ notes: [1-3 sentence summary]
 You are running an exhaustive edge case analysis as part of a quality gate.
 
 CRITICAL INSTRUCTIONS:
-1. Read the edge-case-hunter task file at: {project-root}/_bmad/core/tasks/review-edge-case-hunter.xml
+1. Read the FULL skill file at: {project-root}/.claude/skills/bmad-review-edge-case-hunter/SKILL.md
 2. Follow ALL instructions in the task file EXACTLY as written.
 
 CONTENT TO REVIEW:
@@ -330,7 +330,7 @@ PREVIOUS FINDINGS:
 {{step_1b_findings}}
 
 INSTRUCTIONS:
-1. Read the edge-case-hunter task file at: {project-root}/_bmad/core/tasks/review-edge-case-hunter.xml
+1. Read the FULL skill file at: {project-root}/.claude/skills/bmad-review-edge-case-hunter/SKILL.md
 2. For each previously identified edge case, check if a guard was implemented correctly.
 3. Verify the unit tests for each guard exist and exercise the boundary condition.
 4. Run tests using the project's test runner as specified in CLAUDE.md.
@@ -641,11 +641,10 @@ notes: [1-3 sentence overall assessment]
 You are running an autonomous test quality review as part of a quality gate.
 
 CRITICAL INSTRUCTIONS:
-1. Read the FULL workflow engine file at: {project-root}/_bmad/core/tasks/workflow.xml
-2. Read its entire contents — this is the CORE OS for executing workflows.
-3. Execute the workflow at: {project-root}/.claude/skills/bmad-testarch-test-review/workflow.yaml
-4. Pass the yaml path as 'workflow-config' parameter to the workflow.xml instructions.
-5. Follow workflow.xml instructions EXACTLY.
+1. Read the FULL skill file at: {project-root}/.claude/skills/bmad-testarch-test-review/SKILL.md
+2. Follow its On Activation and EXECUTION instructions EXACTLY — the skill resolves its own
+   workflow config (customize.toml) and sibling instruction files from its skill root.
+3. Operate autonomously: skip interactive greetings/prompts and complete the full test review.
 
 CONTEXT:
 - Story ID: {{story_id}}
@@ -726,11 +725,11 @@ notes: [1-3 sentence summary]
 You are running an autonomous traceability check as part of a quality gate.
 
 CRITICAL INSTRUCTIONS:
-1. Read the FULL workflow engine file at: {project-root}/_bmad/core/tasks/workflow.xml
-2. Read its entire contents — this is the CORE OS for executing workflows.
-3. Execute the workflow at: {project-root}/.claude/skills/bmad-testarch-trace/workflow.yaml
-4. Pass the yaml path as 'workflow-config' parameter to the workflow.xml instructions.
-5. Follow workflow.xml instructions EXACTLY.
+1. Read the FULL skill file at: {project-root}/.claude/skills/bmad-testarch-trace/SKILL.md
+2. Follow its On Activation and EXECUTION instructions EXACTLY — the skill resolves its own
+   workflow config (customize.toml) and sibling instruction files from its skill root.
+3. Operate autonomously: skip interactive greetings/prompts and produce the traceability
+   matrix and gate decision.
 
 CONTEXT:
 - Story ID: {{story_id}}

@@ -36,7 +36,7 @@
   1. Install the BMad framework: https://github.com/bmad-artifacts/bmad-agent
      Ensure Core, BMM, and TEA modules are installed.
   2. Create a CLAUDE.md at project root with your project rules and toolchain.
-  3. Edit aep.config.json at project root to configure AEP.
+  3. Run /aep-setup to configure AEP.
   ```
   </action>
 </check>
@@ -53,14 +53,35 @@
 
 ### Resolve Second-Opinion Review Configuration
 
-`second_opinion_provider` and `second_opinion_available` are already resolved from `aep.config.json` during On Activation (API key present = enabled, blank = disabled). Read `second_opinion_model` from customize.toml (already loaded during On Activation).
+<action>Read `second_opinion_provider`, `second_opinion_model`, `second_opinion_required`, and `second_opinion_api_key_source` from the customize.toml config (already loaded during On Activation).</action>
 
-<check if="second_opinion_available == true">
-  <action>Log: "Second-opinion review: {{second_opinion_provider}} / {{second_opinion_model}} — API key configured."</action>
+<check if="second_opinion_provider != 'none'">
+  <action>**Resolve the API key.** The key source name is `{{second_opinion_api_key_source}}` (e.g. "deepseek-api-key").
+  1. Check environment variable: convert to SCREAMING_SNAKE_CASE with underscores replacing hyphens (e.g. "deepseek-api-key" → `DEEPSEEK_API_KEY`). If set, use it.
+  2. If not in env, read `{project-root}/.env.keys`. Find the line matching `{{second_opinion_api_key_source}}=...`. Extract the value.
+  3. If not in `.env.keys`, read `{project-root}/.env.local` and `{project-root}/.env` in that order.
+  4. Store the resolved key as `{{second_opinion_api_key}}`.
+  </action>
+
+  <check if="API key was found">
+    <action>Set `second_opinion_available = true`.</action>
+    <action>Log: "Second-opinion review: {{second_opinion_provider}} / {{second_opinion_model}} — API key resolved."</action>
+  </check>
+
+  <check if="API key was NOT found">
+    <action>Set `second_opinion_available = false`.</action>
+    <check if="second_opinion_required == true">
+      <action>**HALT:** "Second-opinion review is required but API key '{{second_opinion_api_key_source}}' not found in environment, .env.keys, .env.local, or .env."</action>
+    </check>
+    <check if="second_opinion_required == false">
+      <action>Log: "WARNING: Second-opinion review unavailable — API key not found. Skipping (not required)."</action>
+    </check>
+  </check>
 </check>
 
-<check if="second_opinion_available == false">
-  <action>Log: "Second-opinion review: disabled (no API key in aep.config.json)."</action>
+<check if="second_opinion_provider == 'none'">
+  <action>Set `second_opinion_available = false`.</action>
+  <action>Log: "Second-opinion review: disabled by config."</action>
 </check>
 
 ### Story Identification
@@ -348,8 +369,20 @@ notes: [1-3 sentence summary]
 
 **Goal:** Independent code review by an external model (DeepSeek) for cross-model verification. Runs AFTER Phase 3 so the reviewer sees the final committed code. Uses direct `curl` to the DeepSeek API — no `claude --bare` needed.
 
-<check if="second_opinion_available == false">
-  <action>Log: "Phase 4: Second-opinion review skipped (no API key configured in aep.config.json)."</action>
+> ### ⛔ ANTI-PATTERN — HARD RULE: DeepSeek model
+> **ALWAYS `deepseek-v4-pro`. NEVER `deepseek-chat`. NEVER `deepseek-v4-flash`.**
+>
+> - `deepseek-chat` **silently routes to `deepseek-v4-flash`** — no error is raised, you just get a weaker review. This is the trap.
+> - The `model` field in the curl request body MUST be exactly `deepseek-v4-pro`.
+> - After the call, you MUST **verify the `model` field echoed back in the API response equals `deepseek-v4-pro`**. If it is anything else (`deepseek-chat`, `deepseek-v4-flash`, …) the review is INVALID — discard it and re-run with the correct model.
+> - Ignore any old quality reports or docs that reference `deepseek-chat`; they are wrong and predate this rule.
+> - Note: `deepseek-v4-pro` is a *reasoning* model — the JSON response has both `reasoning_content` and `content`. Use `content` for the verdict; if `content` is empty, the call ran out of `max_tokens` during reasoning — raise `max_tokens` (≥8000) and re-run.
+
+<check if="second_opinion_available == false AND second_opinion_required == true">
+  <action>**HALT:** "Phase 4: Second-opinion review unavailable — no API key found. Second-opinion review is mandatory per config."</action>
+</check>
+<check if="second_opinion_available == false AND second_opinion_required == false">
+  <action>Log: "Phase 4: Second-opinion review skipped (provider unavailable, not required)."</action>
   <action>Proceed to Post-Pipeline Verification.</action>
 </check>
 
@@ -403,18 +436,30 @@ notes: [1-3 sentence summary]
 <action>**Call DeepSeek API via curl.**
 
 ```bash
+# ⛔ ANTI-PATTERN — model MUST be "deepseek-v4-pro". NEVER "deepseek-chat", NEVER "deepseek-v4-flash".
+# "deepseek-chat" silently routes to flash (weaker) with no error.
 RESPONSE=$(curl -s https://api.deepseek.com/v1/chat/completions \
   -H "Authorization: Bearer {{second_opinion_api_key}}" \
   -H "Content-Type: application/json" \
-  -d "$(jq -n --arg prompt "$REVIEW_PROMPT" --arg model "{{second_opinion_model}}" \
-    '{model: $model, messages: [{role: "user", content: $prompt}], max_tokens: 8192}')")
+  -d "$(jq -n --arg prompt "$REVIEW_PROMPT" \
+    '{model: "deepseek-v4-pro", messages: [{role: "user", content: $prompt}], max_tokens: 8192}')")
 
+# ENFORCEMENT: verify the model the API actually used. If it is not deepseek-v4-pro,
+# the request was downgraded/misrouted — the review is INVALID.
+ECHOED_MODEL=$(echo "$RESPONSE" | jq -r '.model // "MISSING"')
+if [ "$ECHOED_MODEL" != "deepseek-v4-pro" ]; then
+  echo "FATAL: second opinion ran on '$ECHOED_MODEL', not 'deepseek-v4-pro' — discarding and retrying."
+  # Re-run with model:"deepseek-v4-pro" (never chat/flash); do NOT accept this response.
+fi
+
+# deepseek-v4-pro is a reasoning model: prefer .content; if empty, raise max_tokens and re-run.
 REVIEW_OUTPUT=$(echo "$RESPONSE" | jq -r '.choices[0].message.content // "ERROR: No response"')
 ```
 
 If the curl fails or returns an error:
 - Retry up to 3 times with 10-second delays
-- If still failing -> **HALT** (the user configured second opinion by providing an API key, so a persistent failure should not be silently skipped)
+- If still failing and `second_opinion_required == true` -> **HALT**
+- If still failing and `second_opinion_required == false` -> log warning and proceed
 </action>
 
 <action>**Parse the review output.** Extract `---RESULTS---` block. Count HIGH and MEDIUM findings.</action>
