@@ -53,35 +53,16 @@
 
 ### Resolve Second-Opinion Review Configuration
 
-<action>Read `second_opinion_provider`, `second_opinion_model`, `second_opinion_required`, and `second_opinion_api_key_source` from the customize.toml config (already loaded during On Activation).</action>
+<action>The second-opinion key was loaded from `aep.config.json` (`second_opinion_api_key`) during On Activation, and `second_opinion_model` from customize.toml. The key value alone decides enablement — there is no environment / `.env.keys` / `.env` lookup, and no separate provider or key-source setting.</action>
 
-<check if="second_opinion_provider != 'none'">
-  <action>**Resolve the API key.** The key source name is `{{second_opinion_api_key_source}}` (e.g. "deepseek-api-key").
-  1. Check environment variable: convert to SCREAMING_SNAKE_CASE with underscores replacing hyphens (e.g. "deepseek-api-key" → `DEEPSEEK_API_KEY`). If set, use it.
-  2. If not in env, read `{project-root}/.env.keys`. Find the line matching `{{second_opinion_api_key_source}}=...`. Extract the value.
-  3. If not in `.env.keys`, read `{project-root}/.env.local` and `{project-root}/.env` in that order.
-  4. Store the resolved key as `{{second_opinion_api_key}}`.
-  </action>
-
-  <check if="API key was found">
-    <action>Set `second_opinion_available = true`.</action>
-    <action>Log: "Second-opinion review: {{second_opinion_provider}} / {{second_opinion_model}} — API key resolved."</action>
-  </check>
-
-  <check if="API key was NOT found">
-    <action>Set `second_opinion_available = false`.</action>
-    <check if="second_opinion_required == true">
-      <action>**HALT:** "Second-opinion review is required but API key '{{second_opinion_api_key_source}}' not found in environment, .env.keys, .env.local, or .env."</action>
-    </check>
-    <check if="second_opinion_required == false">
-      <action>Log: "WARNING: Second-opinion review unavailable — API key not found. Skipping (not required)."</action>
-    </check>
-  </check>
+<check if="second_opinion_api_key is non-empty">
+  <action>Set `second_opinion_available = true` and `second_opinion_required = true`. Use `{{second_opinion_api_key}}` verbatim for the DeepSeek call.</action>
+  <action>Log: "Second-opinion review: deepseek / {{second_opinion_model}} — API key resolved from aep.config.json."</action>
 </check>
 
-<check if="second_opinion_provider == 'none'">
-  <action>Set `second_opinion_available = false`.</action>
-  <action>Log: "Second-opinion review: disabled by config."</action>
+<check if="second_opinion_api_key is empty">
+  <action>Set `second_opinion_available = false` and `second_opinion_required = false`. Second-opinion is disabled: the DeepSeek review is skipped and the rest of the pipeline proceeds (no halt).</action>
+  <action>Log: "Second-opinion review: disabled (blank `second_opinion_api_key` in aep.config.json)."</action>
 </check>
 
 ### Story Identification

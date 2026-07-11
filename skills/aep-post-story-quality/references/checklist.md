@@ -23,6 +23,7 @@ Use this checklist to validate that the autonomous quality gate executed correct
 - [ ] Fix subagent spawned before loop-back (fix -> verify pattern), runs tests/lint/typecheck as specified in CLAUDE.md
 - [ ] Loop-back triggered if issues_remaining > 0 (max {{max_loopbacks_per_step}})
 - [ ] HALT triggered if issues remain after max loop-backs
+- [ ] Every second-opinion finding (when a second-opinion review exists for this story) adjudicated at source — not blindly accepted/fixed — and recorded with a disposition (fixed / rejected-with-reason)
 - [ ] Quality report Step 1 updated
 
 ## Step 1b: Edge Case Analysis
@@ -45,6 +46,7 @@ Use this checklist to validate that the autonomous quality gate executed correct
 - [ ] Fix subagent spawned if tests_failing > 0 (before loop-back), runs tests as specified in CLAUDE.md
 - [ ] Loop-back triggered if tests_failing > 0 (max {{max_loopbacks_per_step}})
 - [ ] HALT triggered if tests still failing after max loop-backs
+- [ ] RED-baseline recorded for each reproducing/regression test — proven to FAIL on pre-fix code via `git stash`, then PASS after `git stash pop` (or `n/a` if none written)
 - [ ] Quality report Step 2 updated
 
 ## Step 3: Complementary Review

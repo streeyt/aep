@@ -12,6 +12,20 @@
 
 ---
 
+## Reliability rules (learned from Epic RM-P2 — MANDATORY)
+
+These override the default templates below wherever they conflict. Each maps to an RM-P2 retro action item.
+
+**R1 — The orchestrator OWNS the second opinion (retro P1).** Do NOT trust the story subprocess's own DeepSeek review. After Phase 2, VERIFY the review actually completed: the saved response must have `.model == "deepseek-v4-pro"` AND `finish_reason == "stop"` AND non-empty content. If the subprocess DEFERRED it (report says "orchestrator runs it separately"), TRUNCATED it (`finish_reason == "length"` / empty content), or DOWNGRADED a finding on "consistent-with-an-existing-pattern" grounds (CLAUDE.md forbids that downgrade when the pattern is a real bug), the orchestrator MUST run DeepSeek itself via curl on the impl diff, adjudicate, and apply legitimate HIGH/MEDIUM fixes before accepting the gate. In RM-P2 this caught 2 HIGH bugs (booking-reschedule TOCTOU, cross-user cache leak) + a cross-tenant IDOR that the subprocess gates missed or mis-graded.
+
+**R2 — Verify "built-but-not-connected" premises BEFORE the run (retro P2).** For any "wire the existing X" story, cheaply confirm X actually works end-to-end first: is the resolver signature real and callable by the client? is the backing data populated? does the required service/library exist? If it's a hollow shell, HALT for a scope decision (descope vs full build) — do NOT let a worker spend a full run discovering the premise is false. In RM-P2, `semanticSearch` was a hollow shell (raw-vector resolver, no embedding service, never-populated column) — 1 of 8 audit premises was wrong, and it was the highest-value story.
+
+**R3 — Commit early; salvage SAFELY (retro P3).** Instruct workers to commit the implementation the MOMENT it is green (before the quality gate), so a mid-gate death loses nothing. On a subprocess death with uncommitted work, the orchestrator commits the recovered work to a throwaway WIP branch IMMEDIATELY (`git branch wip/<story>; git add -A; git commit`), verifies (tsc/lint/tests), THEN brings it onto main — NEVER `git stash --staged`. In RM-P2.6 `git stash --staged` mis-behaved and reverted the staged work; it was recovered only from a dangling stash commit found via `git fsck`. Don't rely on that.
+
+**R4 — Stable subprocess launch (retro P4).** Do NOT pin `ANTHROPIC_AUTH_TOKEN` on long runs: the keychain token rotates and the pinned copy 401s ~20 min in. Launch `claude -p` with plain keychain auth (re-read fresh per launch; keep the orchestrator quiet during a run so it doesn't race the token refresh). Append this to EVERY spawned prompt: "work directly; do NOT spawn subagents / the Task tool (they stalled 15+ min and killed runs); use ONLY the MCP tools the project's CLAUDE.md permits or mandates (e.g. the codebase-memory code-discovery MCP — use it FIRST for code search per CLAUDE.md), and avoid other/heavyweight MCP servers on long runs; otherwise plain Read/Grep/Glob/Edit/Bash; scope large Reads with offset/limit." On an account 429 / session limit, cooldown + a tiny probe (`claude -p "Reply READY"`) rather than retry-spam; pace ONE subprocess at a time. See the [[aep-429-and-token-pin-gotchas]] memory.
+
+---
+
 ## Pre-Flight: Verify Dependencies
 
 <action>**Check required files.** Verify each exists. Collect any missing into `{{missing_deps}}`:
@@ -241,7 +255,7 @@ CONTEXT FROM EPIC ORCHESTRATOR:
 - Quality report location: {{quality_report_location}}
 - Epics source: {{epics_source}}
 
-NOTE: The DeepSeek API key is in .env.keys at the project root (grep 'deepseek-api-key' .env.keys | cut -d= -f2). ANTI-PATTERN / HARD RULE: the second-opinion model MUST ALWAYS be 'deepseek-v4-pro'. NEVER 'deepseek-chat' and NEVER 'deepseek-v4-flash' ('deepseek-chat' silently routes to flash — weaker, no error). After the call, VERIFY the response's echoed 'model' field == 'deepseek-v4-pro'; if not, the review is invalid — re-run. Calls go directly to api.deepseek.com (no proxy)." 2>&1 | tee -a "$AEP_LOG"
+NOTE: The DeepSeek API key comes from aep.config.json (`second_opinion_api_key`) at the project root — the single config source, no .env.keys. ANTI-PATTERN / HARD RULE: the second-opinion model MUST ALWAYS be 'deepseek-v4-pro'. NEVER 'deepseek-chat' and NEVER 'deepseek-v4-flash' ('deepseek-chat' silently routes to flash — weaker, no error). After the call, VERIFY the response's echoed 'model' field == 'deepseek-v4-pro'; if not, the review is invalid — re-run. Calls go directly to api.deepseek.com (no proxy)." 2>&1 | tee -a "$AEP_LOG"
 
   SPAWN_EXIT=${PIPESTATUS[0]}
   aep_snapshot "AFTER_SPAWN story={{story_id}} exit=$SPAWN_EXIT"
@@ -263,7 +277,7 @@ NOTE: The DeepSeek API key is in .env.keys at the project root (grep 'deepseek-a
 
   **Why `--dangerously-skip-permissions`:** `claude -p` is non-interactive — no human to approve prompts. The subprocess does NOT inherit parent approvals. Without this flag it halts at the first file write.
 
-  **Why the `ANTHROPIC_AUTH_TOKEN=...` prefix:** Prevents the OAuth-refresh race that caused 401 failures ~20 min into long aep runs. Without it, the subprocess reads its own credential from keychain, can independently refresh, and rotates the refresh token — invalidating the orchestrator's in-memory copy. With it, the subprocess uses the parent's access token verbatim and never touches the keychain. Verified empirically 2026-05-17: RT in keychain unchanged across subprocess invocation.
+  **Why the `ANTHROPIC_AUTH_TOKEN=...` prefix — SUPERSEDED by rule R4 (RM-P2, 2026-07-09):** This prefix was originally added to prevent an OAuth-refresh race (2026-05-17). On LONG runs it BACKFIRES: the keychain token rotates and the pinned copy 401s ~20 min in (observed repeatedly in RM-P2 — e.g. rm-p2-1). **Do NOT pin the token.** Launch `claude -p` with plain keychain auth (re-read the keychain fresh per launch and keep the orchestrator quiet during a run so it doesn't race the refresh). If you keep any prefix at all, only do so for short single-story runs. See rule R4 and [[aep-429-and-token-pin-gotchas]].
   </action>
 
   ### Step 3b: Wait for Implementation Commit
@@ -295,11 +309,10 @@ NOTE: The DeepSeek API key is in .env.keys at the project root (grep 'deepseek-a
 
   <action>Log: "**[{{global_index}}/{{total_pending}}] Story `{{story_id}}` — Phase 2 (quality gate + second-opinion).**"</action>
 
-  <action>Read the DeepSeek API key: `DS_KEY=$(grep 'deepseek-api-key' {project-root}/.env.keys | cut -d= -f2)`
+  <action>Use the DeepSeek API key loaded from `aep.config.json` (`second_opinion_api_key`) during On Activation, available as `{{second_opinion_api_key}}`. There is no `.env.keys` / keychain lookup — the config file is the single source.
 
-  If `.env.keys` is missing or the key is empty, check the customize.toml `second_opinion_api_key_source` value and try: `security find-generic-password -s '{{key_source}}' -w`
-
-  If still empty → **HALT:** "DeepSeek API key not found. Check .env.keys or keychain."
+  - If `{{second_opinion_api_key}}` is non-empty → run the full Phase 2 including the DeepSeek second-opinion review below.
+  - If `{{second_opinion_api_key}}` is empty (blank in `aep.config.json`, or the file is absent) → second-opinion is disabled: omit the DeepSeek step (task 6) from the spawned prompt and run the rest of the quality gate. Do NOT halt.
   </action>
 
   <action>Invoke via Bash with `run_in_background: true`:
@@ -320,7 +333,7 @@ Your tasks:
 4. Run ESLint: npx eslint . --max-warnings 0
 5. Run TypeScript: npx tsc --noEmit
 6. Run the DeepSeek second-opinion review via curl to api.deepseek.com
-   API key: {{ds_key}}
+   API key: {{second_opinion_api_key}}
    ANTI-PATTERN / HARD RULE — Model: MUST be exactly 'deepseek-v4-pro'. NEVER 'deepseek-chat'. NEVER 'deepseek-v4-flash'. ('deepseek-chat' silently routes to flash — weaker model, no error.) After the call, VERIFY the response's echoed 'model' field equals 'deepseek-v4-pro'; if it is anything else the review is INVALID — discard and re-run. ('deepseek-v4-pro' is a reasoning model: read '.choices[0].message.content'; if empty, raise max_tokens to >=8000 and re-run.)
    No proxy — direct call to api.deepseek.com
 7. Apply any legitimate fixes from the second-opinion (hybrid patterns with Reanimated/Animated.View are expected, NOT violations). Commit fixes with message: fix({{story_id}}): address second-opinion review findings
@@ -447,7 +460,7 @@ Next steps:
 | Phase 1 crashes before impl commit | HALT at Step 3c — no implementation. Fix manually, re-run. |
 | Phase 2 hangs after quality report | Watchdog kills process, triple-signal check proceeds |
 | Phase 2 crashes before quality report | HALT at Step 3c — report missing. Fix manually, re-run. |
-| DeepSeek API key not found | HALT before Phase 2 — check .env.keys or keychain |
+| Second-opinion disabled (blank `second_opinion_api_key` in aep.config.json) | DeepSeek step skipped in Phase 2; rest of the quality gate still runs (no halt) |
 | CI fails for a story | HALT at Step 3c — inner workflow should fix, but if not caught, outer detects. |
 | Inner workflow skips commit/push | HALT at Step 3c — Signal 3 catches missing CI run. |
 

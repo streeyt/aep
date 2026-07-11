@@ -115,6 +115,8 @@ Store as `{{story_scope}}` (may be a comma-separated list when the story spans m
 
 **Goal:** Adversarial code review that challenges quality, architecture compliance, security, performance, and project-specific conventions. Run this first so the code is stable before generating additional tests.
 
+> **REQUIRED — Second-opinion adjudication at source (recorded artifact).** When a second-opinion reviewer (e.g. DeepSeek `deepseek-v4-pro`, when `second_opinion_available`) has raised findings on this story, do NOT blindly accept or "fix" them. Adjudicate EACH finding against the actual source — and empirically where possible — before accepting, fixing, or rejecting it. A second-opinion finding is a hypothesis, not a verdict: blindly rewriting proven-correct code to satisfy a mistaken finding is itself a defect. Record a **disposition for every finding** in the quality report — **fixed** (what changed) or **rejected** (the source-level reason). *Cautionary example:* two second-opinion HIGH findings were once correctly REJECTED after source-level analysis; "fixing" them would have rewritten proven-correct code.
+
 <check if="step_1_loops == 0">
   <action>Spawn a `general-purpose` Claude Code Task subagent with the following prompt:</action>
 
@@ -253,7 +255,8 @@ notes: [1-3 sentence summary]
   <action>Present HALT summary to user: "Quality gate HALTED at Step 1 (Code Review). {{issues_remaining}} issues remain after {{step_1_loops}} loop-backs. Partial report saved."</action>
 </check>
 
-<template-output>Update Step 1 in the quality report with the subagent's results.</template-output>
+<action>**Second-opinion adjudication (REQUIRED, recorded).** If a second-opinion review exists for this story (`second_opinion_available`), confirm every second-opinion finding was adjudicated at source — not blindly accepted or fixed — and record its disposition (fixed / rejected-with-reason) in the quality report. Do NOT accept, fix, or reject any finding without a source-level (and, where possible, empirical) justification.</action>
+<template-output>Update Step 1 in the quality report with the subagent's results, including the second-opinion finding dispositions (each finding recorded as fixed or rejected-with-reason).</template-output>
 
 ---
 
@@ -410,6 +413,8 @@ IMPORTANT: Every guard MUST have a corresponding test. Do not implement a guard 
 
 **Goal:** Generate automated tests for the code just implemented in this story. Run after code review so tests target stable, reviewed code.
 
+> **REQUIRED — RED-baseline proof (recorded artifact).** Every test written to reproduce a bug or lock in a fix (a *regression guard*) MUST be proven to FAIL against the pre-fix code before it is accepted. Prove it with `git stash`: stash the fix (`git stash`), run the new test and confirm it FAILS (red), then restore the fix (`git stash pop`) and confirm it PASSES (green). A test that passes on the pre-fix code is a tautology, not a regression guard. Record the RED-baseline result — the failing assertion / error observed while stashed — for each reproducing test in the quality report. If this story wrote no reproducing/regression tests, record `n/a`.
+
 <check if="step_2_loops == 0">
   <action>Spawn a `general-purpose` Claude Code Task subagent with the following prompt:</action>
 
@@ -444,6 +449,15 @@ AUTONOMOUS BEHAVIOR:
 - Run tests using the project's test runner as specified in CLAUDE.md.
   Scope tests to the relevant app/package if the project supports scoped test runs.
 
+RED-BASELINE PROOF (REQUIRED for any reproducing/regression test):
+- For every test written to reproduce a bug or lock in a fix, prove it fails on the pre-fix code:
+  run `git stash` to remove the fix, run that test and confirm it FAILS (capture the failing
+  assertion / error text), then `git stash pop` to restore the fix and confirm it PASSES.
+- A test that still passes while the fix is stashed is a tautology, not a regression guard — rewrite
+  it so it genuinely exercises the fixed behaviour.
+- Report the RED-baseline result per reproducing test in the `red_baseline` field below. If this story
+  wrote no reproducing/regression tests, set `red_baseline` to `n/a — no reproducing tests`.
+
 REQUIRED OUTPUT FORMAT (return EXACTLY this structure):
 ---RESULTS---
 status: [PASSED|FAILED]
@@ -451,6 +465,7 @@ tests_generated: [number]
 tests_passing: [number]
 tests_failing: [number]
 test_files: [comma-separated list of test file paths]
+red_baseline: [per reproducing test: "<test name> -> RED confirmed (<failing assertion/error>)"; or "n/a — no reproducing tests"]
 notes: [1-3 sentence summary of tests generated and any issues]
 ---END---
 ```
@@ -504,7 +519,7 @@ notes: [1-3 sentence summary]
   <action>Present HALT summary to user: "Quality gate HALTED at Step 2 (QA Automation). {{tests_failing}} tests still failing after {{step_2_loops}} loop-backs. Partial report saved."</action>
 </check>
 
-<template-output>Update Step 2 in the quality report with the subagent's results.</template-output>
+<template-output>Update Step 2 in the quality report with the subagent's results, including the RED-baseline proof (`red_baseline`) for each reproducing/regression test.</template-output>
 
 ---
 
